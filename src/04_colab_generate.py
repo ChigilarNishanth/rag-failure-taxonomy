@@ -11,7 +11,7 @@ from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
 MODELS = {
-    "qwen7b": "unsloth/Qwen2.5-7B-Instruct-bnb-4bit",
+    "qwen7b": "Qwen/Qwen2.5-7B-Instruct",
     "llama8b": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
     "phi35": "microsoft/Phi-3.5-mini-instruct",
 }
@@ -45,8 +45,8 @@ def main() -> None:
     parser.add_argument("--model_key", choices=list(MODELS.keys()), required=True)
     parser.add_argument("--input_jsonl", type=str, required=True)
     parser.add_argument("--output_dir", type=str, required=True)
-    parser.add_argument("--batch_size", type=int, default=16)
-    parser.add_argument("--max_length", type=int, default=1350)
+    parser.add_argument("--batch_size", type=int, default=4)
+    parser.add_argument("--max_length", type=int, default=1024)
     parser.add_argument("--max_new_tokens", type=int, default=96)
     args = parser.parse_args()
 
@@ -69,36 +69,34 @@ def main() -> None:
                     done_ids.add(json.loads(line)["pair_id"])
 
     pending = [r for r in records if r["pair_id"] not in done_ids]
+    # Sort by approximate text length so batches have minimal padding overhead
+    pending.sort(key=lambda r: len(r["query"]) + sum(len(c) for c in r["retrieved_chunks"][:3]))
+
     print(f"[{args.model_key}] Total: {len(records)} | Already done: {len(done_ids)} | Pending: {len(pending)}")
     if not pending:
         print("All records already completed.")
         return
 
-    print(f"Loading model: {model_id} ...")
+    print(f"Loading model: {model_id} in FP16 + 4-bit NF4 ...")
     tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
     tokenizer.padding_side = "left"
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    if "bnb-4bit" in model_id:
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            device_map="auto",
-            trust_remote_code=False,
-        )
-    else:
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-        )
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            quantization_config=bnb_config,
-            device_map="auto",
-            trust_remote_code=False,
-        )
+    bnb_config = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_compute_dtype=torch.float16,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_use_double_quant=True,
+    )
+
+    model = AutoModelForCausalLM.from_pretrained(
+        model_id,
+        quantization_config=bnb_config,
+        torch_dtype=torch.float16,
+        device_map={"": 0},
+        trust_remote_code=False,
+    )
     model.eval()
     if hasattr(model, "generation_config") and model.generation_config is not None:
         model.generation_config.max_length = None
