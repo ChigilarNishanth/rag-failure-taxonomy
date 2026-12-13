@@ -1,4 +1,8 @@
-﻿import argparse
+﻿import os
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
+import argparse
+import gc
 import json
 import time
 from pathlib import Path
@@ -7,7 +11,7 @@ from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
 MODELS = {
-    "qwen7b": "Qwen/Qwen2.5-7B-Instruct",
+    "qwen7b": "unsloth/Qwen2.5-7B-Instruct-bnb-4bit",
     "llama8b": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
     "phi35": "microsoft/Phi-3.5-mini-instruct",
 }
@@ -15,7 +19,7 @@ MODELS = {
 SYSTEM_PROMPT = (
     "You are a strict retrieval-augmented assistant. Answer the user query using ONLY "
     "the provided context passages. Do not use outside knowledge or extrapolate beyond the text. "
-    "If the provided context does not contain enough information to answer the query, reply exactly: "
+    "If the provided context does not contain enough information to answer the query, reply concisely: "
     "'INSUFFICIENT_CONTEXT'."
 )
 
@@ -41,8 +45,9 @@ def main() -> None:
     parser.add_argument("--model_key", choices=list(MODELS.keys()), required=True)
     parser.add_argument("--input_jsonl", type=str, required=True)
     parser.add_argument("--output_dir", type=str, required=True)
-    parser.add_argument("--batch_size", type=int, default=8)
-    parser.add_argument("--max_new_tokens", type=int, default=160)
+    parser.add_argument("--batch_size", type=int, default=4)
+    parser.add_argument("--max_length", type=int, default=1350)
+    parser.add_argument("--max_new_tokens", type=int, default=96)
     args = parser.parse_args()
 
     torch.manual_seed(42)
@@ -107,10 +112,10 @@ def main() -> None:
                 return_tensors="pt",
                 padding=True,
                 truncation=True,
-                max_length=2048,
+                max_length=args.max_length,
             ).to(model.device)
 
-            with torch.no_grad():
+            with torch.inference_mode():
                 outputs = model.generate(
                     **inputs,
                     max_new_tokens=args.max_new_tokens,
@@ -142,7 +147,11 @@ def main() -> None:
                 }
                 f_out.write(json.dumps(out_row, ensure_ascii=False) + "\n")
             f_out.flush()
+            del inputs, outputs
 
+    del model, tokenizer
+    gc.collect()
+    torch.cuda.empty_cache()
     print(f"Finished! Saved generations to: {out_file}")
 
 
