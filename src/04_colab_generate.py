@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument("--model_key", choices=list(MODELS.keys()), required=True)
     parser.add_argument("--input_jsonl", type=str, required=True)
     parser.add_argument("--output_dir", type=str, required=True)
-    parser.add_argument("--batch_size", type=int, default=4)
+    parser.add_argument("--batch_size", type=int, default=16)
     parser.add_argument("--max_length", type=int, default=1350)
     parser.add_argument("--max_new_tokens", type=int, default=96)
     args = parser.parse_args()
@@ -100,6 +100,8 @@ def main() -> None:
             trust_remote_code=False,
         )
     model.eval()
+    if hasattr(model, "generation_config") and model.generation_config is not None:
+        model.generation_config.max_length = None
 
     with open(out_file, "a", encoding="utf-8") as f_out:
         for start in tqdm(range(0, len(pending), args.batch_size), desc=args.model_key):
