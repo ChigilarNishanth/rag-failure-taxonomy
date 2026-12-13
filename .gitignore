@@ -1,0 +1,10 @@
+﻿.venv/
+__pycache__/
+*.pyc
+data/raw/
+data/processed/*.parquet
+data/processed/*.faiss
+data/processed/*.pkl
+results/*.jsonl
+results/*.csv
+.env
